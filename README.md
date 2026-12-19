@@ -57,3 +57,12 @@ jobs:
 
             This is the message that will be displayed!
 ```
+
+### Link to a contributor's first change
+
+Use `{{first_change_url}}` inside `pr_message`, for example
+`Before requesting review, [check your edit]({{first_change_url}}).` The action
+reads up to 100 PR files and links to the first visible added line on the PR
+head. If there is no addition or the lookup fails, the link opens the PR files
+tab instead. Issue messages and messages without the placeholder do not perform
+the lookup.

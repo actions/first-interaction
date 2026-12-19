@@ -6,7 +6,9 @@ inputs:
   issue_message:
     description: Comment to post on an individual's first issue
   pr_message:
-    description: Comment to post on an individual's first pull request
+    description:
+      Comment to post on an individual's first pull request. Supports
+      {{first_change_url}}.
   repo_token:
     description: Token with permissions to post issue and PR comments
     required: true
