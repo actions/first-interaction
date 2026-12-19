@@ -1,3 +1,4 @@
+import { patchCoordinates } from '@mattbusel/throng-review/coordinates'
 import * as core from '@actions/core'
 import * as github from '@actions/github'
 import { Octokit } from '@octokit/rest'
@@ -43,11 +44,17 @@ export async function run() {
 
   core.info(`Adding Message to #${github.context.issue.number}`)
 
+  let body = isIssue ? issueMessage : prMessage
+  if (isPullRequest && body.includes('{{first_change_url}}')) {
+    const url = await firstChangeUrl(octokit)
+    body = body.replaceAll('{{first_change_url}}', () => url)
+  }
+
   await octokit.rest.issues.createComment({
     owner: github.context.repo.owner,
     repo: github.context.repo.repo,
     issue_number: github.context.issue.number,
-    body: isIssue ? issueMessage : prMessage
+    body
   })
 }
 
@@ -103,4 +110,42 @@ export async function isFirstPullRequest(octokit: Octokit): Promise<boolean> {
     core.setFailed((error as any).message)
     return false
   }
+}
+
+// Do not include contributor-provided text or raw path punctuation in a greeting.
+async function firstChangeUrl(octokit: Octokit): Promise<string> {
+  const { owner, repo } = github.context.repo
+  const number = github.context.issue.number
+  const base = `${github.context.serverUrl}/${owner}/${repo}`
+  const fallback = `${base}/pull/${number}/files`
+  const sha = github.context.payload.pull_request?.head?.sha
+  if (!sha) return fallback
+
+  try {
+    const { data } = await octokit.rest.pulls.listFiles({
+      owner,
+      repo,
+      pull_number: number,
+      per_page: 100
+    })
+    for (const file of data) {
+      if (!file.patch) continue
+      for (const row of patchCoordinates(file.patch)) {
+        if (row.type !== 'added') continue
+        const path = file.filename
+          .split('/')
+          .map((segment) =>
+            encodeURIComponent(segment).replace(
+              /[!'()*]/g,
+              (character) => `%${character.charCodeAt(0).toString(16)}`
+            )
+          )
+          .join('/')
+        return `${base}/blob/${sha}/${path}#L${row.newLine}`
+      }
+    }
+  } catch {
+    core.warning('Could not resolve an added line. Using the PR files link.')
+  }
+  return fallback
 }

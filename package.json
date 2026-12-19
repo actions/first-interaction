@@ -39,6 +39,7 @@
   },
   "license": "MIT",
   "dependencies": {
+    "@mattbusel/throng-review": "https://github.com/Mattbusel/throng/releases/download/review-npm-v0.2.0/mattbusel-throng-review-0.2.0.tgz",
     "@actions/core": "^1.11.1",
     "@actions/github": "^6.0.1",
     "@octokit/rest": "^22.0.0"

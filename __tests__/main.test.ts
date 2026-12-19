@@ -47,6 +47,90 @@ describe('main.ts', () => {
   })
 
   describe('run()', () => {
+    it('links directly to the first addition with a Markdown-safe path', async () => {
+      core.getInput
+        .mockReset()
+        .mockReturnValueOnce('issue')
+        .mockReturnValueOnce('Review [your edit]({{first_change_url}})')
+        .mockReturnValueOnce('token')
+      Object.assign(github.context.payload.pull_request, {
+        head: { sha: 'abc123' }
+      })
+      mocktokit.paginate.mockResolvedValueOnce([])
+      octokit.rest.pulls.listFiles.mockResolvedValueOnce({
+        data: [
+          { filename: 'image.png' },
+          { filename: 'old.ts', patch: '@@ -3 +2,0 @@\n-removed' },
+          {
+            filename: 'src/file (1).ts',
+            patch: '@@ -4,2 +7,2 @@\n context\n-old\n+new'
+          }
+        ]
+      })
+      await main.run()
+      expect(mocktokit.rest.issues.createComment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          body: 'Review [your edit](https://github.com/actions/first-interaction/blob/abc123/src/file%20%281%29.ts#L8)'
+        })
+      )
+    })
+
+    it('still welcomes a contributor if the patch is unavailable', async () => {
+      core.getInput
+        .mockReset()
+        .mockReturnValueOnce('issue')
+        .mockReturnValueOnce('{{first_change_url}}')
+        .mockReturnValueOnce('token')
+      Object.assign(github.context.payload.pull_request, {
+        head: { sha: 'abc123' }
+      })
+      mocktokit.paginate.mockResolvedValueOnce([])
+      octokit.rest.pulls.listFiles.mockRejectedValueOnce(
+        new Error('unavailable')
+      )
+      await main.run()
+      expect(mocktokit.rest.issues.createComment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          body: 'https://github.com/actions/first-interaction/pull/10/files'
+        })
+      )
+    })
+
+    it('uses the PR files link without a head commit', async () => {
+      core.getInput
+        .mockReset()
+        .mockReturnValueOnce('issue')
+        .mockReturnValueOnce('{{first_change_url}}')
+        .mockReturnValueOnce('token')
+      mocktokit.paginate.mockResolvedValueOnce([])
+      await main.run()
+      expect(octokit.rest.pulls.listFiles).not.toHaveBeenCalled()
+      expect(mocktokit.rest.issues.createComment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          body: 'https://github.com/actions/first-interaction/pull/10/files'
+        })
+      )
+    })
+
+    it('uses the PR files link when no addition is visible', async () => {
+      core.getInput
+        .mockReset()
+        .mockReturnValueOnce('issue')
+        .mockReturnValueOnce('{{first_change_url}}')
+        .mockReturnValueOnce('token')
+      Object.assign(github.context.payload.pull_request, {
+        head: { sha: 'abc123' }
+      })
+      mocktokit.paginate.mockResolvedValueOnce([])
+      octokit.rest.pulls.listFiles.mockResolvedValueOnce({ data: [] })
+      await main.run()
+      expect(mocktokit.rest.issues.createComment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          body: 'https://github.com/actions/first-interaction/pull/10/files'
+        })
+      )
+    })
+
     it('Skips invalid events', async () => {
       github.context.eventName = 'push'
       github.context.payload = {} as any

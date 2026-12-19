@@ -13,6 +13,7 @@ export const rest = {
       jest.fn<() => Endpoints['GET /repos/{owner}/{repo}/issues']['response']>()
   },
   pulls: {
+    listFiles: jest.fn<() => Promise<unknown>>(),
     list: jest.fn<
       () => Endpoints['GET /repos/{owner}/{repo}/pulls']['response']
     >()

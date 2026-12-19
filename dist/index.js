@@ -26,6 +26,50 @@ import require$$0$7 from 'diagnostics_channel';
 import require$$2$3 from 'child_process';
 import require$$6$1 from 'timers';
 
+/**
+ * Iterate actual rows of a single-file unified patch, including partial host API hunks.
+ * The iterator does not assert completeness or validate the patch against a commit.
+ */
+function* patchCoordinates(patch) {
+  if (typeof patch !== 'string') throw new TypeError('expected a file patch')
+  let left = 0, right = 0, oldLine = 0, newLine = 0;
+  let cursor = 0;
+  while (cursor < patch.length) {
+    const end = patch.indexOf('\n', cursor);
+    const row = patch.slice(cursor, end === -1 ? patch.length : end).replace(/\r$/, '');
+    cursor = end === -1 ? patch.length : end + 1;
+    if (row.startsWith('@@')) {
+      left = right = 0;
+      const h = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(row);
+      if (!h) continue
+      oldLine = Number(h[1]);
+      newLine = Number(h[3]);
+      left = Number(h[2] ?? 1);
+      right = Number(h[4] ?? 1);
+      if ((left && !oldLine) || (right && !newLine) ||
+          !Number.isSafeInteger(oldLine + left) || !Number.isSafeInteger(newLine + right)) {
+        left = right = 0;
+      }
+      continue
+    }
+    if ((!left && !right) || row.startsWith('\\')) continue
+    if (row.startsWith('+') && right) {
+      right--;
+      yield { type: 'added', oldLine: null, newLine: newLine++ };
+    } else if (row.startsWith('-') && left) {
+      left--;
+      yield { type: 'removed', oldLine: oldLine++, newLine: null };
+    } else if ((row.startsWith(' ') || row === '') && left && right) {
+      // diff.suppressBlankEmpty drops the prefix on empty context lines.
+      left--;
+      right--;
+      yield { type: 'context', oldLine: oldLine++, newLine: newLine++ };
+    } else {
+      left = right = 0;
+    }
+  }
+}
+
 var commonjsGlobal = typeof globalThis !== 'undefined' ? globalThis : typeof window !== 'undefined' ? window : typeof global !== 'undefined' ? global : typeof self !== 'undefined' ? self : {};
 
 function getDefaultExportFromCjs (x) {
@@ -28607,8 +28651,8 @@ var Octokit$2 = class Octokit {
 };
 
 var distWeb$1 = /*#__PURE__*/Object.freeze({
-	__proto__: null,
-	Octokit: Octokit$2
+  __proto__: null,
+  Octokit: Octokit$2
 });
 
 var require$$2 = /*@__PURE__*/getAugmentedNamespace(distWeb$1);
@@ -30744,9 +30788,9 @@ function legacyRestEndpointMethods$1(octokit) {
 legacyRestEndpointMethods$1.VERSION = VERSION$9;
 
 var distSrc = /*#__PURE__*/Object.freeze({
-	__proto__: null,
-	legacyRestEndpointMethods: legacyRestEndpointMethods$1,
-	restEndpointMethods: restEndpointMethods
+  __proto__: null,
+  legacyRestEndpointMethods: legacyRestEndpointMethods$1,
+  restEndpointMethods: restEndpointMethods
 });
 
 var require$$3 = /*@__PURE__*/getAugmentedNamespace(distSrc);
@@ -31115,11 +31159,11 @@ function paginateRest$1(octokit) {
 paginateRest$1.VERSION = VERSION$8;
 
 var distWeb = /*#__PURE__*/Object.freeze({
-	__proto__: null,
-	composePaginateRest: composePaginateRest,
-	isPaginatingEndpoint: isPaginatingEndpoint,
-	paginateRest: paginateRest$1,
-	paginatingEndpoints: paginatingEndpoints
+  __proto__: null,
+  composePaginateRest: composePaginateRest,
+  isPaginatingEndpoint: isPaginatingEndpoint,
+  paginateRest: paginateRest$1,
+  paginatingEndpoints: paginatingEndpoints
 });
 
 var require$$4 = /*@__PURE__*/getAugmentedNamespace(distWeb);
@@ -34859,11 +34903,16 @@ async function run() {
     if (!(await isFirstIssue(octokit)) && !(await isFirstPullRequest(octokit)))
         return coreExports.info('Skipping...Not First Contribution');
     coreExports.info(`Adding Message to #${githubExports.context.issue.number}`);
+    let body = isIssue ? issueMessage : prMessage;
+    if (isPullRequest && body.includes('{{first_change_url}}')) {
+        const url = await firstChangeUrl(octokit);
+        body = body.replaceAll('{{first_change_url}}', () => url);
+    }
     await octokit.rest.issues.createComment({
         owner: githubExports.context.repo.owner,
         repo: githubExports.context.repo.repo,
         issue_number: githubExports.context.issue.number,
-        body: isIssue ? issueMessage : prMessage
+        body
     });
 }
 /**
@@ -34914,6 +34963,41 @@ async function isFirstPullRequest(octokit) {
         coreExports.setFailed(error.message);
         return false;
     }
+}
+// Do not include contributor-provided text or raw path punctuation in a greeting.
+async function firstChangeUrl(octokit) {
+    const { owner, repo } = githubExports.context.repo;
+    const number = githubExports.context.issue.number;
+    const base = `${githubExports.context.serverUrl}/${owner}/${repo}`;
+    const fallback = `${base}/pull/${number}/files`;
+    const sha = githubExports.context.payload.pull_request?.head?.sha;
+    if (!sha)
+        return fallback;
+    try {
+        const { data } = await octokit.rest.pulls.listFiles({
+            owner,
+            repo,
+            pull_number: number,
+            per_page: 100
+        });
+        for (const file of data) {
+            if (!file.patch)
+                continue;
+            for (const row of patchCoordinates(file.patch)) {
+                if (row.type !== 'added')
+                    continue;
+                const path = file.filename
+                    .split('/')
+                    .map((segment) => encodeURIComponent(segment).replace(/[!'()*]/g, (character) => `%${character.charCodeAt(0).toString(16)}`))
+                    .join('/');
+                return `${base}/blob/${sha}/${path}#L${row.newLine}`;
+            }
+        }
+    }
+    catch {
+        coreExports.warning('Could not resolve an added line. Using the PR files link.');
+    }
+    return fallback;
 }
 
 /**
